@@ -85,6 +85,7 @@ R28. GitHub Actions 发版（GitHub + Gitee 双 Release）+ 更新检查改读 R
 R29. popup 作用范围 / 绑定 chip 改为按 host 存 — 状态：构建通过，待实机确认（2026-11-19）→ 详见 docs/requirements-log.md#r29
 R30. 设置页「关于」的「重载扩展」不再关闭设置窗口 — 状态：构建通过，待实机确认（2026-11-19）→ 详见 docs/requirements-log.md#r30
 R31. 点情景模式时绑定 chip 未跟随更新（页面切了、API host 仍是旧 profile） — 状态：构建与逻辑校验通过，待实机确认（2026-11-25）→ 详见 docs/requirements-log.md#r31
+R32. 发版链路体检：更新命令不重装旧包 / 失败不留旧版缓存 / Gitee 附件配额清理与超时重试 / Node 运行时定档 — 状态：构建通过，三链路逻辑桩 14 例全过，待实机确认（2026-12-01）→ 详见 docs/requirements-log.md#r32
 
 ## 4. 项目基础架构
 
@@ -104,7 +105,7 @@ R31. 点情景模式时绑定 chip 未跟随更新（页面切了、API host 仍
 - 主体逻辑：**CoffeeScript 1.x**（经 Browserify / coffeeify 打包）。
 - UI：AngularJS 1.x（options 页与“添加条件 / 请求信息”表单）+ **原生 JS / jQuery**（新版 popup 及 network、temp_rules 页面）+ Bootstrap 3 风格 + Jade / Less。
 - 扩展平台：**Manifest V3**（service worker；`minimum_chrome_version: 88`），同时兼容 Firefox。
-- 构建：Grunt 0.4.x + Bower（omega-web 前端依赖）；**Node ≥ 20**（发布流水线用 Node 22）；`.circleci` 配置已过时（Node 7.10），不要依赖它。
+- 构建：Grunt 0.4.x + Bower（omega-web 前端依赖）；**Node ≥ 22**（发布流水线用 Node 24，22 / 24 均已验证；**不要升到 26**——`omega-pac` 有 3 个用例把非法 hostname `http://time-00:00:00/` 交给 `url.parse`，Node 26 会抛 `Invalid port in url`）；`.circleci` 配置已过时（Node 7.10），不要依赖它。
 
 ### 4.3 构建与测试
 

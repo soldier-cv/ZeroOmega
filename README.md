@@ -90,12 +90,14 @@ below.
 
 ## Building the project
 
-ZeroOmega has migrated to use npm and grunt for building. Please note that
-node 20.x is required for this project.
+ZeroOmega has migrated to use npm and grunt for building. Node 22 or newer is
+required; the build and tests are verified on Node 22 and 24. Do not use Node 26
+yet: three `omega-pac` test cases pass an invalid hostname (`http://time-00:00:00/`)
+through `url.parse`, which Node 26 rejects.
 
 To build the project:
 
-    # Install node and npm first (make sure node --version >= 20), then:
+    # Install node and npm first (make sure node --version >= 22), then:
     
     # In the project folder:
     cd omega-build

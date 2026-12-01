@@ -611,6 +611,19 @@
 - **验证（2026-11-25）**：`npm run build` 全绿（仅 jade 2 条既有 warning、po2json 1 条既有 deprecation）。临时 Node harness（不入库，桩 DOM / localStorage / chrome API）三场景通过：① 本页模式点 `fid` → 写入 `ffpos.findfine.com` + 两个绑定 host 全部 `fid`，chip 文案与偏好同步，仅最后一次写入带 `refresh`；② 整域模式点 `vpn` → 依次写 `findfine.com` / 本页 host / 两个绑定 host，全部 `vpn`；③ 绑定新 host（粘贴带路径的 URL）→ 以当前生效 profile 落规则并生成 chip。
 - **待实机**：重载扩展后，在 `ffpos.findfine.com` 点不同情景模式，确认 `ffpos-api.findfine.com` chip 文案与实际路由同步变化；整域模式下同样跟随；`×` 解绑仍只删该 host 规则。
 
+<a id="r32"></a>
+
+### R32. 发版链路体检：更新命令不重装旧包 / 失败不留旧版缓存 / Gitee 附件配额清理与超时重试 / Node 运行时定档 — 状态：**构建通过，三条链路逻辑桩 14 例全过，待实机确认**（2026-12-01）
+
+- **背景**：发版链已在 R28 落地（GitHub + Gitee 双 Release、更新检查读 Releases API），但没按「旧版本附件会被清掉」的真实场景验证过——这正是 Gitee 1GB 附件配额下必然发生的事。三处缺口：①复制命令先 `iwr` 再 `Expand-Archive`，`iwr` 失败只写一条非终止错误，接着就把 `$env:TEMP\zo.zip` 里的**上一次**包解开覆盖，表现是「提示有新版本，装完还是旧版」；②发布源全部不可达时 `check()` 只写 `update.error`，上一轮缓存的 `update.latest` / `update.command` 原样留着，「关于」页会一直挂着旧版本和一个指向已删附件的命令；③Gitee 同步只清同版本的同名附件，更早 Release 的附件从不清理，且 curl 无超时、首个附件失败即 `exit 1`、上传顺序是大包在前。
+- **实现（2026-12-01）**：
+  - `update_check.coffee`：`buildCommand(url, expected)` 重写为「删旧包 → 下载 → 解压 → 比对版本」。下载失败在 `catch` 里改拉 GitHub `releases/latest/download/<asset>`（按资产名解析当前最新、不需要 tag，旧 tag 附件被删也能装上最新）；装完用 `[version]$v -lt $expected` 校验，低于期望直接 `throw`。`FALLBACK_COMMAND` 常量改为 `fallbackCommand()` 惰性求值——原来硬编码 `CHROMIUM_ASSET`，Firefox 用户拿到的是 Chromium 包。`check()` 的 `catch` 分支改为把 `update.latest` / `update.command` / `update.guide` / `update.source` 一并清空。
+  - `release.yml` 的 Gitee 步骤：`curl` 统一加 `--connect-timeout 10 --max-time 600 --retry 2`；上传前跑一次 Python 清理，只保留**当前 + 上一版** Release 的附件（用 `urllib`，不动 Release 记录与说明）；上传改为 sha256 先、zip 后；单个附件三次重试仍失败只累加 `FAILED`，全部跑完再统一 `::error::` 并 `exit 1`。
+  - Node 运行时：`release.yml` 22 → **24**（22 / 24 上构建与测试均已验证）。**不升 26**：omega-pac 有 3 个 `TimeCondition` 用例用 `http://time-00:00:00/` 这种非法 hostname 当时间载体，Node 26 的 `url.parse` 对非法端口抛 `ERR_INVALID_ARG_VALUE`；`README.md` 与 `AGENTS.md` §4.2 同步从「Node 20」改到「≥ 22」。
+- **验证（2026-12-01）**：`npm run deps / dev / build` 全绿（5 个模块，coffeelint 全过）；`npm run release` 产出 `chromium-release.zip` 1,930,557 B 与 `firefox-release.zip` 1,930,593 B，包内 manifest 均为 3.7.5；omega-target **19 passing**；omega-pac **143 passing / 1 failing**（既有 SOCKS5 用例，无新增回归）。Node 26.14.0 实测同一套命令：构建通过，但 omega-pac **140 passing / 4 failing**（新增 3 个 TimeCondition），故不升级。临时 harness（不入库）14 例：Gitee 新版 / Gitee 无附件降级 GitHub / 镜像落后复核 / 失败后不留旧版本 / Firefox 选 firefox 包 / 同版本不提示 / 不可信下载源被拒等全过；生成的命令经 PowerShell `Parser::ParseInput` 零错误解析，并用真实 zip 验证「装到 3.7.5、期望 3.7.6」会抛错。Gitee 清理逻辑用假 API 桩验证：4 个版本里只删 `v3.7.3` / `v3.7.2` 的附件，保留 `v3.7.5` / `v3.7.4`。
+- **顺带修正**：本机工作区曾因 `core.autocrlf=true` 全部检出为 CRLF（正是 §4.3 警告的情况），导致 omega-pac coffeelint 误报 4 处超长行；仓库本地已设 `core.autocrlf=false` 并按索引重新落盘。
+- **待实机**：重载扩展后在「关于」页「立即检查」，跑一次真实命令确认装上并显示版本；下一个 tag 发版时确认 Gitee 侧旧附件被清理、附件齐全。
+
 ## 决策与机制原文（2026-11-17 从 AGENTS.md 迁出，原样保留）
 
 > 下表是迁出时决策日志的全文（仍有效与已被取代的都在）。此前档案中的 D6 / D7 / D11 / D12 / D13 与本表对应行逐字相同，不再另列。

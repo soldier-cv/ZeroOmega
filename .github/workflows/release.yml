@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       # 版本号以 tag 为权威，但必须与仓库里已提交的 manifest.json 一致
       #（AGENTS.md §2.13：打 tag 前先递增版本、写 CHANGELOG）。
@@ -168,7 +168,10 @@ jobs:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_BODY_FILE: ${{ steps.notes.outputs.gitee_body_file }}
         run: |
-          set -eu
+          # 单附件失败不中断其余附件，最后统一 ::error::；GitHub 那份已经发布成功。
+          set -u
+          # Gitee 传大文件会长时间没响应：不带超时的 curl 会一直挂到 job 上限。
+          CURL='curl -sS --connect-timeout 10 --max-time 600 --retry 2 --retry-delay 3'
           if [ -z "${GITEE_TOKEN:-}" ]; then
             echo "::error::未配置 GITEE_TOKEN Secret，Gitee 镜像发布被跳过，国内用户将只能走 GitHub（常超时）。请在 GitHub 仓库 Settings → Secrets → Actions 添加 GITEE_TOKEN。"
             exit 0
@@ -179,11 +182,13 @@ jobs:
           API="https://gitee.com/api/v5/repos/$OWNER/$REPO/releases"
 
           git remote add gitee "https://$OWNER:$GITEE_TOKEN@gitee.com/$OWNER/$REPO.git" 2>/dev/null || true
-          git push gitee "HEAD:refs/tags/$TAG" --force || echo "::warning::Gitee tag 推送失败（Release 仍会尝试创建）"
+          GIT_TERMINAL_PROMPT=0 git push gitee "HEAD:refs/tags/$TAG" --force ||
+            echo "::warning::Gitee tag 推送失败（Release 仍会尝试创建）"
 
           BODY=$(cat "$GITEE_BODY_FILE")
+          [ -s "$GITEE_BODY_FILE" ] || echo "::warning::发布说明为空，Gitee Release 将没有正文"
           # Gitee WAF 对 JSON POST 返回 400，改用 -F 表单（feisuo 已实测）。
-          CREATE=$(curl -sS -X POST "$API" \
+          CREATE=$($CURL -X POST "$API" \
             -F "access_token=$GITEE_TOKEN" \
             -F "tag_name=$TAG" \
             -F "target_commitish=custom_main" \
@@ -193,10 +198,10 @@ jobs:
           echo "Gitee create response: $CREATE"
           ID=$(printf '%s' "$CREATE" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
           if [ -z "$ID" ]; then
-            EXISTING=$(curl -sS "$API/tags/$TAG?access_token=$GITEE_TOKEN")
+            EXISTING=$($CURL "$API/tags/$TAG?access_token=$GITEE_TOKEN")
             ID=$(printf '%s' "$EXISTING" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
             if [ -n "$ID" ]; then
-              curl -sS -X PATCH "$API/$ID" \
+              $CURL -X PATCH "$API/$ID" \
                 -F "access_token=$GITEE_TOKEN" \
                 -F "tag_name=$TAG" \
                 -F "name=ZeroOmega $TAG" \
@@ -208,10 +213,65 @@ jobs:
             exit 1
           fi
 
+          # Gitee 免费仓库只有 1GB 附件总配额，而每个版本固定占 ~4MB。只保留当前与
+          # 上一版的附件，更早的先删再传；Release 记录与说明保留，历史仍可查。
+          # 客户端对「旧附件被删」有兜底：命令里的下载失败会改拉
+          # GitHub /releases/latest/download/，不会卡在失效的旧地址。
+          python3 - "$API" "$TAG" "$GITEE_TOKEN" <<'PY'
+          import json, sys, urllib.parse, urllib.request
+
+          api, cur, token = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          def call(url, method='GET'):
+              sep = '&' if '?' in url else '?'
+              query = urllib.parse.urlencode({'access_token': token})
+              req = urllib.request.Request(url + sep + query, method=method)
+              with urllib.request.urlopen(req, timeout=60) as res:
+                  body = res.read().decode('utf-8')
+              return json.loads(body) if body else []
+
+          try:
+              releases = call(api + '?per_page=100')
+          except Exception as exc:
+              print('::warning::列出 Gitee Release 失败，跳过旧附件清理: %s' % exc)
+              releases = []
+          if not isinstance(releases, list):
+              releases = []
+
+          releases.sort(key=lambda r: r.get('created_at') or '', reverse=True)
+          keep = [cur]
+          for rel in releases:
+              tag = rel.get('tag_name') or ''
+              if tag and tag != cur:
+                  keep.append(tag)
+                  break
+          print('保留附件的版本: %s' % ', '.join(keep))
+
+          for rel in releases:
+              tag, rid = rel.get('tag_name') or '', rel.get('id')
+              if not rid or tag in keep:
+                  continue
+              try:
+                  files = call('%s/%s/attach_files' % (api, rid))
+                  removed = 0
+                  for asset in files if isinstance(files, list) else []:
+                      if asset.get('id'):
+                          call('%s/%s/attach_files/%s' % (api, rid, asset['id']),
+                               'DELETE')
+                          removed += 1
+                  print('已清理旧版本附件: %s (%d 个)' % (tag or rid, removed))
+              except Exception as exc:
+                  print('::warning::清理 %s 的旧附件失败，继续: %s' % (tag or rid, exc))
+          PY
+
           ATT="$API/$ID/attach_files"
           # 先清同名旧附件，避免重发同版本时 400 冲突。
-          OLD=$(curl -sS "$ATT?access_token=$GITEE_TOKEN" || true)
-          for f in dist/chromium-release.zip dist/chromium-release.zip.sha256 dist/firefox-release.zip dist/firefox-release.zip.sha256; do
+          OLD=$($CURL "$ATT?access_token=$GITEE_TOKEN" || true)
+          # 只上传自己构建的四个产物：Gitee 每个 Release 会自动生成源码 zip / tar.gz，
+          # 白名单上传天然跳过它们，不额外占配额。
+          # 先小后大：sha256 先通一次，确认通道可用再传 1.9MB 的包。
+          FAILED=0
+          for f in dist/chromium-release.zip.sha256 dist/firefox-release.zip.sha256 dist/chromium-release.zip dist/firefox-release.zip; do
             NAME=$(basename "$f")
             AID=$(printf '%s' "$OLD" | python3 -c "
           import json,sys
@@ -223,11 +283,12 @@ jobs:
           print(next((str(x['id']) for x in arr if x.get('name') == name), ''))
           " "$NAME" 2>/dev/null || true)
             if [ -n "$AID" ]; then
-              curl -sS -X DELETE "$ATT/$AID?access_token=$GITEE_TOKEN" >/dev/null || true
+              $CURL -X DELETE "$ATT/$AID?access_token=$GITEE_TOKEN" >/dev/null ||
+                echo "::warning::删除同名旧附件失败: $NAME"
             fi
             UPLOADED=''
             for attempt in 1 2 3; do
-              RESP=$(curl -sS -X POST "$ATT?access_token=$GITEE_TOKEN" \
+              RESP=$($CURL -X POST "$ATT?access_token=$GITEE_TOKEN" \
                 -F "access_token=$GITEE_TOKEN" \
                 -F "file=@$f;filename=$NAME;type=application/octet-stream")
               if printf '%s' "$RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if (d.get('id') or d.get('browser_download_url')) else 1)" 2>/dev/null; then
@@ -239,8 +300,12 @@ jobs:
               [ "$attempt" -eq 3 ] || sleep 3
             done
             if [ -z "$UPLOADED" ]; then
-              echo "::error::Gitee 附件 $NAME 上传失败；已建好的 Release 没有附件，客户端会报『发现新版本但没有附件』"
-              exit 1
+              echo "::error::Gitee 附件 $NAME 上传失败"
+              FAILED=$((FAILED + 1))
             fi
           done
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::$FAILED 个附件未能上传到 Gitee；已建好的 Release 会缺附件，客户端报『发现新版本但没有附件』，请到 Gitee 后台补传或删除该 Release。"
+            exit 1
+          fi
           echo "Gitee Release 全部附件上传完毕（tag: $TAG, id: $ID）"

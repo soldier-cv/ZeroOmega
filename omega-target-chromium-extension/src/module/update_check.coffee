@@ -14,6 +14,8 @@ GITEE_LATEST_API = GITEE_API_BASE + '/releases/latest'
 GITHUB_LATEST_API = 'https://api.github.com/repos/' + REPO_OWNER +
   '/' + REPO_NAME + '/releases/latest'
 GITHUB_LATEST_PAGE = GITHUB_BASE + '/releases/latest'
+# 按资产名解析当前最新，不需要 tag、不依赖 API，浏览器自己跟随 302。
+GITHUB_LATEST_DOWNLOAD = GITHUB_BASE + '/releases/latest/download/'
 GITEE_RELEASES_PAGE = GITEE_BASE + '/releases'
 GITHUB_RELEASES_PAGE = GITHUB_BASE + '/releases'
 
@@ -31,12 +33,6 @@ ALLOWED_DOWNLOAD_HOSTS = [
   'gitee.com', 'github.com', 'objects.githubusercontent.com',
   'github-releases.githubusercontent.com'
 ]
-# 两条 API 都不可用时的兜底命令：GitHub 的 /releases/latest/download/<asset>
-# 不需要 tag、不依赖 API，浏览器会自己跟随 302 到最新资产。
-FALLBACK_COMMAND = 'iwr https://github.com/' + REPO_OWNER + '/' + REPO_NAME +
-  '/releases/latest/download/' + CHROMIUM_ASSET +
-  ' -OutFile $env:TEMP\\zo.zip; Expand-Archive $env:TEMP\\zo.zip ' +
-  '-DestinationPath "$env:LOCALAPPDATA\\zeroomega" -Force'
 
 versionParts = (version) ->
   match = String(version or '').trim().match(/\d+(?:\.\d+)*/)
@@ -123,10 +119,40 @@ isTrustedUrl = (raw) ->
     return true if host == allowed or host.slice(-suffix.length) == suffix
   false
 
-buildCommand = (url) ->
-  'iwr ' + url + ' -OutFile $env:TEMP\\zo.zip; ' +
-    'Expand-Archive $env:TEMP\\zo.zip ' +
-    '-DestinationPath "$env:LOCALAPPDATA\\zeroomega" -Force'
+# 复制即用的安装命令：下载 → 解压 → 比对版本。三条约束缺一不可：
+# 1. 先删旧包。iwr 失败只写一条错误、不会中断后面的语句，留着上一次的 zo.zip
+#    就会被静默重装——表现就是「提示有新版本，装完还是旧版本」。
+# 2. 主地址失败改拉 GitHub /releases/latest/download/。它按资产名解析当前最新，
+#    不用 tag：镜像清了旧附件、或命令是从上一轮缓存里拿到指向已删 tag 的地址，
+#    都还能装到最新的那个。
+# 3. 装完比对版本。低于期望说明包是旧的或残缺，必须报错而不是当成成功。
+buildCommand = (url, expected) ->
+  latest = GITHUB_LATEST_DOWNLOAD + preferredAssetName()
+  download =
+    if url == latest
+      'iwr \'' + url + '\' -OutFile $t'
+    else
+      'try { iwr \'' + url + '\' -OutFile $t } catch { ' +
+        'iwr \'' + latest + '\' -OutFile $t }'
+  check =
+    if expected
+      'if ([version]$v -lt [version]\'' + expected + '\') { ' +
+        'throw "安装包版本 $v 低于期望的 ' + expected + '" }'
+    else
+      ''
+  [
+    '$d="$env:LOCALAPPDATA\\zeroomega"'
+    '$t="$env:TEMP\\zo.zip"'
+    'Remove-Item $t -Force -ErrorAction SilentlyContinue'
+    download
+    'Expand-Archive $t -DestinationPath $d -Force'
+    '$v=(Get-Content "$d\\manifest.json" -Raw | ConvertFrom-Json).version'
+    check
+    '"已安装 $v，回到扩展点「重载扩展」"'
+  ].filter((part) -> part).join('; ')
+
+# API 全部不可达时没有具体版本可比，只装最新并报告装到了哪个版本。
+fallbackCommand = -> buildCommand(GITHUB_LATEST_DOWNLOAD + preferredAssetName())
 
 # 三条通道共用的收尾：校验 tag、比版本、挑资产、拼安装命令。
 finish = (dto, source) ->
@@ -151,7 +177,7 @@ finish = (dto, source) ->
     tagName: tag
     source: source
     downloadUrl: asset.browser_download_url
-    command: buildCommand(asset.browser_download_url)
+    command: buildCommand(asset.browser_download_url, version)
     guideUrl: dto.html_url or fallbackPage
   }
 
@@ -240,7 +266,7 @@ class UpdateCheck
       current: current
       latest: latest
       available: isNewer(latest, current)
-      command: raw['update.command'] or FALLBACK_COMMAND
+      command: raw['update.command'] or fallbackCommand()
       checkedAt: raw['update.checkedAt'] or 0
       error: raw['update.error'] or ''
       source: raw['update.source'] or ''
@@ -261,7 +287,7 @@ class UpdateCheck
       else
         @_state.set({
           'update.latest': ''
-          'update.command': FALLBACK_COMMAND
+          'update.command': fallbackCommand()
           'update.guide': GITHUB_RELEASES_PAGE
           'update.source': ''
           'update.checkedAt': Date.now()
@@ -269,7 +295,13 @@ class UpdateCheck
         })
     ).catch((e) =>
       # 发布源不可达是常态（内网 / 出国受阻），只在「关于」页显示，不打断启动。
+      # 上一轮缓存的版本与命令一并清掉：那份命令指向的是当时的 tag，镜像清理旧
+      # 附件后就再也下不动了，留着它会让「关于」页一直挂着旧版本和一个装不上的命令。
       @_state.set({
+        'update.latest': ''
+        'update.command': ''
+        'update.guide': ''
+        'update.source': ''
         'update.checkedAt': Date.now()
         'update.error': e.message or String(e)
       })

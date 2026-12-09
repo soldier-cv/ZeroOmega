@@ -557,14 +557,15 @@
 
 <a id="r28"></a>
 
-### R28. GitHub Actions 发版（GitHub + Gitee 双 Release）+ 更新检查改读 Releases API — 状态：**代码完成，构建与逻辑校验通过，待实机确认**（2026-11-18）
+### R28. GitHub Actions 构建并发布 GitHub Release + 更新检查改读 Releases API（Gitee 仅应急回退） — 状态：**代码完成，构建与逻辑校验通过，待实机确认**（2026-12-05）
 
 - **背景**：本 fork 已开源（GitHub `soldier-cv/ZeroOmega`），华总另建 Gitee 镜像 `huaxudong/ZeroOmega` 供国内下载。原发布链是内网 Woodpecker（`.woodpecker.yml`）把包丢到 100.64.0.88 的 `/res/zeroomega/`；扩展的更新检查（`update_check.coffee`）读该服务器上的静态 `version.json`。对开源分发而言，GitHub Release 才是权威发布面，内网源既不对公网用户可见、也不是"包从哪来"的真相。
-- **已确认决策（D32 / D33 / D34）**：发版统一走 GitHub Actions，同时投递 GitHub Release 与 Gitee 镜像 Release；停用 Woodpecker。更新检查改为读两条 Releases API，Gitee 优先、GitHub 降级，保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
+- **已确认决策（D32 / D33 / D34）**：GitHub Actions 负责构建并创建 GitHub Release；由于 Gitee 拒绝该仓库公开访问，ZeroOmega 不同步 Gitee Release，更新检查以 GitHub API → GitHub Releases 页面为主，Gitee 仅作为不可用时的应急代码路径；保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
 - **实现（2026-11-18）**：
-  - `.github/workflows/release.yml`：重写。tag `v*` / 手动触发；新增「tag == 仓库 manifest == 包内 manifest」三处版本一致性校验与 CHANGELOG 段落检查（承接 AGENTS.md §2.13 的核对工作，分叉即失败）；构建后用 `zipfile` 复核包内版本；`sha256sum` 生成校验文件；发布说明从 CHANGELOG 对应版本段落提取（无段落回退最近提交）；`softprops/action-gh-release@v2` 上传两个 zip + 两个 sha256；随后 `Sync Release to Gitee` 用 `GITEE_TOKEN` 推 tag + 调 Gitee API v5 建/更新 Release + 先清同名旧附件再上传 4 个附件（`curl -F` 表单规避 WAF 对 JSON POST 的 400），失败只标 `::error::` 且 `continue-on-error` 不阻断 GitHub 发版。
+  - `.github/workflows/release.yml`：重写。tag `v*` / 手动触发；新增「tag == 仓库 manifest == 包内 manifest」三处版本一致性校验与 CHANGELOG 段落检查（承接 AGENTS.md §2.13 的核对工作，分叉即失败）；构建后用 `zipfile` 复核包内版本；`sha256sum` 生成校验文件；发布说明从 CHANGELOG 对应版本段落提取（无段落回退最近提交）；`softprops/action-gh-release@v2` 只上传两个 zip + 两个 sha256 到 GitHub Release。
+  - `.woodpecker/gitee-sync.yaml`：仅保留显式禁用记录（tag / manual 触发时 echo 提示）：Gitee 已限制该仓库公开访问，不做 Release 附件镜像，避免后续误接回通用同步模板。
   - `.github/workflows/sync-gitee.yml`（新增）：`custom_main` / `master` 推送时把源码分支强制镜像到 Gitee；tag 发版交给 release.yml，避免双重推送。
-  - `omega-target-chromium-extension/src/module/update_check.coffee`：重写版本源。三级链路：Gitee API → GitHub API → GitHub `/releases/latest` 页面（跟随 302 从落地 URL 取 tag 再拼资产 URL）；Gitee 说"已是最新"时用 3 秒短超时向 GitHub 复核，探测失败维持原结论（不凭空提示有新版）；附件缺失报明确错误而非"无新版"；只放行 `gitee.com` / `github.com` / `objects.githubusercontent.com` / `github-releases.githubusercontent.com` 的 https 下载 URL；按 `navigator.userAgent` 选 `chromium-release.zip` / `firefox-release.zip`，兜底只接受 `.zip`；命令与说明页 URL 都来自当次发布响应（API 不可达时用 GitHub `/releases/latest/download/<asset>` 兜底命令）。原有 alarm（`omega.updateCheck`，启动 >30 分钟 + 每 6h）、每版本一次通知、点击打开「关于」保持不变；新增 `update.source` 状态。
+  - `omega-target-chromium-extension/src/module/update_check.coffee`：更新检查链路为 GitHub API → GitHub `/releases/latest` 页面 → Gitee 应急回退（页面跟随 302 从落地 URL 取 tag 再拼资产 URL）；GitHub 明确返回"已是最新"时直接采纳，不再查询 Gitee；附件缺失报明确错误而非"无新版"；只放行 `gitee.com` / `github.com` / `objects.githubusercontent.com` / `github-releases.githubusercontent.com` 的 https 下载 URL；按 `navigator.userAgent` 选 `chromium-release.zip` / `firefox-release.zip`，兜底只接受 `.zip`；命令与说明页 URL 都来自当次发布响应（API 不可达时用 GitHub `/releases/latest/download/<asset>` 兜底命令）。原有 alarm（`omega.updateCheck`，启动 >30 分钟 + 每 6h）、每版本一次通知、点击打开「关于」保持不变；新增 `update.source` 状态。
   - `omega-web/src/partials/about.jade`：新增一行显示本次版本源；i18n（`en_US` 源 + `zh_CN`）更新 `options_updateFailed` / `options_updateAuto`，新增 `options_updateSource`。
   - 删除 `.woodpecker.yml`；`tools/ci/` 三个脚本为原静态接口的历史遗留，不再有 CI 引用。
 - **取代关系**：R14 的"发布清单 → 命令"、R15 的静态 `version.json` / `version.txt` 端点与 D18 不再作为版本源；background 定时 + 每版本通知 + 「关于」UI（D20 / D34）保留。
@@ -574,7 +575,7 @@
   - 两份 workflow YAML 经 PyYAML 解析通过；`Verify packaged version` 与 `Resolve release notes` 两段内嵌 Python 用真实 dist 包 / CHANGELOG 单独跑通（3.7.2 段落提取 520 字符）。
   - 发版前核对又抓到一处版本分叉：Firefox 包由独立的 `overlay/manifest-firefox.json` 生成，初次递增只改了 chromium 的 manifest，导致 Firefox 包仍是 3.7.2。已同步两份 manifest，并把「双 manifest 必须同版本」写进 AGENTS.md §2.13 与流水线的前置校验；重构建后两个包均为 3.7.3。
   - 更新检查 fetch 桩（临时 JS harness，不入库）9 个场景全过：Gitee 发现新版、Gitee 已是最新→GitHub 复核发现更新、复核失败维持无新版、Gitee 挂→GitHub 降级、两 API 挂→Releases 页面兜底拼 URL、不可信下载 URL 被拒、只有源码包时降级取正确资产、Firefox 选 firefox 资产、同版本只通知一次。该桩曾抓到重构时误把 Gitee API 写成 `https://gitee.com/<owner>/<repo>`（丢掉 `/api/v5/repos/`），已修复。
-- **发版（2026-11-18）**：按 AGENTS.md §2.13 核对后递增版本至 3.7.3、补 CHANGELOG 段落，提交打 tag `v3.7.3` 并推送，由新 workflow 触发 GitHub + Gitee 双 Release；`GITEE_TOKEN` 已配置。
+  - **发版（2026-11-18）**：按 AGENTS.md §2.13 核对后递增版本至 3.7.3、补 CHANGELOG 段落，提交打 tag `v3.7.3` 并推送，由 GitHub Actions 创建 GitHub Release，Gitee 附件镜像后续改由 Woodpecker 处理。
 - **待实机**：重载扩展后确认（i18n 需重载才生效）。
 
 <a id="r29"></a>
@@ -613,12 +614,12 @@
 
 <a id="r32"></a>
 
-### R32. 发版链路体检：更新命令不重装旧包 / 失败不留旧版缓存 / Gitee 附件配额清理与超时重试 / Node 运行时定档 — 状态：**构建通过，三条链路逻辑桩 14 例全过，待实机确认**（2026-12-01）
+### R32. 发版链路体检：更新命令不重装旧包 / 失败不留旧版缓存 / Gitee 附件配额清理与超时重试 / Node 运行时定档 — 状态：**构建通过，三条链路逻辑桩 14 例全过，Woodpecker 迁移待实机确认**（2026-12-01）
 
-- **背景**：发版链已在 R28 落地（GitHub + Gitee 双 Release、更新检查读 Releases API），但没按「旧版本附件会被清掉」的真实场景验证过——这正是 Gitee 1GB 附件配额下必然发生的事。三处缺口：①复制命令先 `iwr` 再 `Expand-Archive`，`iwr` 失败只写一条非终止错误，接着就把 `$env:TEMP\zo.zip` 里的**上一次**包解开覆盖，表现是「提示有新版本，装完还是旧版」；②发布源全部不可达时 `check()` 只写 `update.error`，上一轮缓存的 `update.latest` / `update.command` 原样留着，「关于」页会一直挂着旧版本和一个指向已删附件的命令；③Gitee 同步只清同版本的同名附件，更早 Release 的附件从不清理，且 curl 无超时、首个附件失败即 `exit 1`、上传顺序是大包在前。
+  - **背景**：发版链已在 R28 落地（GitHub Release + Gitee 镜像、更新检查读 Releases API），但没按「旧版本附件会被清掉」的真实场景验证过——这正是 Gitee 1GB 附件配额下必然发生的事。三处缺口：①复制命令先 `iwr` 再 `Expand-Archive`，`iwr` 失败只写一条非终止错误，接着就把 `$env:TEMP\zo.zip` 里的**上一次**包解开覆盖，表现是「提示有新版本，装完还是旧版」；②发布源全部不可达时 `check()` 只写 `update.error`，上一轮缓存的 `update.latest` / `update.command` 原样留着，「关于」页会一直挂着旧版本和一个指向已删附件的命令；③Gitee 同步只清同版本的同名附件，更早 Release 的附件从不清理，且同步工具需要统一超时、重试和上传顺序。
 - **实现（2026-12-01）**：
   - `update_check.coffee`：`buildCommand(url, expected)` 重写为「删旧包 → 下载 → 解压 → 比对版本」。下载失败在 `catch` 里改拉 GitHub `releases/latest/download/<asset>`（按资产名解析当前最新、不需要 tag，旧 tag 附件被删也能装上最新）；装完用 `[version]$v -lt $expected` 校验，低于期望直接 `throw`。`FALLBACK_COMMAND` 常量改为 `fallbackCommand()` 惰性求值——原来硬编码 `CHROMIUM_ASSET`，Firefox 用户拿到的是 Chromium 包。`check()` 的 `catch` 分支改为把 `update.latest` / `update.command` / `update.guide` / `update.source` 一并清空。
-  - `release.yml` 的 Gitee 步骤：`curl` 统一加 `--connect-timeout 10 --max-time 600 --retry 2`；上传前跑一次 Python 清理，只保留**当前 + 上一版** Release 的附件（用 `urllib`，不动 Release 记录与说明）；上传改为 sha256 先、zip 后；单个附件三次重试仍失败只累加 `FAILED`，全部跑完再统一 `::error::` 并 `exit 1`。
+  - Woodpecker 的 Gitee 同步脚本：统一负责附件清理、超时、重试和校验；GitHub Actions 不再包含 Gitee 上传步骤，避免跨境上传速度和超时影响 GitHub 发版。
   - Node 运行时：`release.yml` 22 → **24**（22 / 24 上构建与测试均已验证）。**不升 26**：omega-pac 有 3 个 `TimeCondition` 用例用 `http://time-00:00:00/` 这种非法 hostname 当时间载体，Node 26 的 `url.parse` 对非法端口抛 `ERR_INVALID_ARG_VALUE`；`README.md` 与 `AGENTS.md` §4.2 同步从「Node 20」改到「≥ 22」。
 - **验证（2026-12-01）**：`npm run deps / dev / build` 全绿（5 个模块，coffeelint 全过）；`npm run release` 产出 `chromium-release.zip` 1,930,557 B 与 `firefox-release.zip` 1,930,593 B，包内 manifest 均为 3.7.5；omega-target **19 passing**；omega-pac **143 passing / 1 failing**（既有 SOCKS5 用例，无新增回归）。Node 26.14.0 实测同一套命令：构建通过，但 omega-pac **140 passing / 4 failing**（新增 3 个 TimeCondition），故不升级。临时 harness（不入库）14 例：Gitee 新版 / Gitee 无附件降级 GitHub / 镜像落后复核 / 失败后不留旧版本 / Firefox 选 firefox 包 / 同版本不提示 / 不可信下载源被拒等全过；生成的命令经 PowerShell `Parser::ParseInput` 零错误解析，并用真实 zip 验证「装到 3.7.5、期望 3.7.6」会抛错。Gitee 清理逻辑用假 API 桩验证：4 个版本里只删 `v3.7.3` / `v3.7.2` 的附件，保留 `v3.7.5` / `v3.7.4`。
 - **顺带修正**：本机工作区曾因 `core.autocrlf=true` 全部检出为 CRLF（正是 §4.3 警告的情况），导致 omega-pac coffeelint 误报 4 处超长行；仓库本地已设 `core.autocrlf=false` 并按索引重新落盘。

@@ -26,8 +26,6 @@ CHECK_MINUTES = 6 * 60
 STARTUP_RECHECK_MINUTES = 30
 NOTIFICATION_ID = 'omega.updateAvailable'
 API_TIMEOUT = 6000
-# Gitee 镜像落后复核用的短超时：只用来证伪"已是最新"，拿不到结果就维持原结论。
-STALE_PROBE_TIMEOUT = 3000
 # 下载地址完全来自远端 JSON，必须校验主机，否则被劫持的响应能让命令下载任意包。
 ALLOWED_DOWNLOAD_HOSTS = [
   'gitee.com', 'github.com', 'objects.githubusercontent.com',
@@ -215,19 +213,28 @@ tryGithubPage = ->
   )
 
 checkForUpdate = ->
-  tryGiteeApi(API_TIMEOUT).then((result) ->
-    return result if result
-    # Gitee 说已是最新先别信：镜像同步是 continue-on-error，可能停在旧版。
-    # 探测失败维持原结论——拿不到证据不等于有更新。
-    tryGithubApi(STALE_PROBE_TIMEOUT).then((probe) ->
-      probe or null
-    ).catch(-> null)
-  ).catch((e) ->
-    tryGithubApi(API_TIMEOUT).catch(-> tryGithubPage())
+  # GitHub 是公开的发布真源，必须先查它。ZeroOmega 的 Gitee 镜像可能因
+  # 仓库策略返回 403/404，不能让这个不可公开的镜像阻塞正常更新检查。
+  tryGithubApi(API_TIMEOUT).then((result) ->
+    # GitHub 明确返回"当前已是最新"时直接采纳，不再拿 Gitee 的旧镜像结论
+    # 覆盖权威结果。
+    result
+  ).catch((githubError) ->
+    # GitHub API 限流或不可达时，改走 GitHub Releases 页面；它不依赖 API。
+    tryGithubPage().catch((pageError) ->
+      # 两条 GitHub 通道都不可用时，最后才尝试 Gitee。这里是应急回退，不能
+      # 反过来成为默认路径，也不能让 Gitee 的 403 覆盖 GitHub 结果。
+      tryGiteeApi(API_TIMEOUT).catch((giteeError) ->
+        message = 'GitHub API / Releases 页面 / Gitee 均不可用: ' +
+          githubError.message + '; ' + pageError.message + '; ' +
+          giteeError.message
+        throw new Error(message)
+      )
+    )
   )
 
 ###*
-# 检查发布源（Gitee 主通道 → GitHub API → Releases 页面），在浏览器启动和每
+# 检查发布源（GitHub API → GitHub Releases 页面 → Gitee 应急回退），在浏览器启动和每
 # CHECK_MINUTES 通知一次。未打包扩展不能替换自身文件，安装仍是复制命令 + 重载。
 ###
 class UpdateCheck

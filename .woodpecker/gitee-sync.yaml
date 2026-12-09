@@ -1,0 +1,13 @@
+# ZeroOmega 不执行 Gitee Release 附件镜像。
+# Gitee 已限制该仓库公开访问，客户端与用户统一走 GitHub Releases。
+# 保留此文件作为显式禁用记录，避免后续误把该仓库接回通用同步模板。
+when:
+  - event: tag
+    ref: refs/tags/v*
+  - event: manual
+
+steps:
+  - name: github-only-release
+    image: alpine:3.20
+    commands:
+      - echo "ZeroOmega Gitee 镜像已禁用：Gitee 仓库不可公开访问，更新与下载统一走 GitHub Releases。"

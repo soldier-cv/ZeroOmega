@@ -213,8 +213,8 @@ tryGithubPage = ->
   )
 
 checkForUpdate = ->
-  # GitHub 是公开的发布真源，必须先查它。ZeroOmega 的 Gitee 镜像可能因
-  # 仓库策略返回 403/404，不能让这个不可公开的镜像阻塞正常更新检查。
+  # GitHub 是公开的发布真源，必须先查它。ZeroOmega 是代理类项目、不允许公开，
+  # Gitee 镜像可能返回 403/404，不能让这个不可公开的镜像阻塞正常更新检查。
   tryGithubApi(API_TIMEOUT).then((result) ->
     # GitHub 明确返回"当前已是最新"时直接采纳，不再拿 Gitee 的旧镜像结论
     # 覆盖权威结果。

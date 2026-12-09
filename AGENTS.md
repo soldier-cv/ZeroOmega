@@ -145,7 +145,7 @@ cd omega-target && npm test
   「请求信息」表单仍走 Angular `popup.html`。`.om-nav` 与 `js-*` id 是键盘导航根，行结构保持 `.om-nav-item > a`。
 - **其它刷新**：popup 点情景行以外，只在活动页实际代理结果变化时刷新；任一侧未知，或 URL 与活动 tab 不一致，则保守刷新。
 - **更新检查**：background 读 GitHub / Gitee 的 Releases API（GitHub API → GitHub Releases 页面 → Gitee 应急回退）；启动时距上次超过 30 分钟，以及每 6 小时各查一次。GitHub 是公开发布真源，明确返回"已是最新"时直接采纳，不再查询不可公开的 Gitee 镜像；只有两条 GitHub 通道都不可用时才尝试 Gitee。附件缺失报明确错误、不当成"无新版"。每个版本只通知一次，点击打开设置页「关于」（显示来源 / 复制命令 / 重载扩展 / 立即检查）。未打包扩展不能改写自身文件，不做静默自更新。popup 无更新入口。
-- **发版与分发**：GitHub Actions（`.github/workflows/release.yml`）在 `v*` tag 上构建，校验「tag == 仓库 manifest == 包内 manifest」与 CHANGELOG 段落，产出 `chromium-release.zip` / `firefox-release.zip` + sha256，发布到 GitHub Release。由于 Gitee 拒绝该仓库公开访问，`.woodpecker/gitee-sync.yaml` 只保留显式禁用记录，不同步 Gitee Release；更新与下载统一走 GitHub。另有 `sync-gitee.yml` 在 `custom_main` / `master` 推送时同步轻量源码分支。
+- **发版与分发**：GitHub Actions（`.github/workflows/release.yml`）在 `v*` tag 上构建，校验「tag == 仓库 manifest == 包内 manifest」与 CHANGELOG 段落，产出 `chromium-release.zip` / `firefox-release.zip` + sha256，发布到 GitHub Release。由于 ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，`.woodpecker/gitee-sync.yaml` 只保留显式禁用记录，不同步 Gitee Release；更新与下载统一走 GitHub。另有 `sync-gitee.yml` 在 `custom_main` / `master` 推送时同步轻量源码分支。
 - **请求监控**（默认关闭）：`webRequest` 统计每标签失败请求，popup 顶部「N 资源未加载」；详情模式可按 host 加条件或临时条件。
 
 ## 5. 决策日志（Decision Log）
@@ -176,7 +176,7 @@ cd omega-target && npm test
 | D29 | 只清理 profileName 等于当前默认情景模式的页面规则（24h 闹钟 + 启动时），走既有 WebDAV 同步；非默认规则保留 | 按「30 天未访问」清理 / 只手动清 | 与默认相同的规则删掉后路由与勾选都不变，零可见影响；时间戳方案需新状态且有「还在用却被清」的风险 |
 | D30 | popup 作用范围做成 iOS 风格开关：关 = 当前 host，开 = 主域 key（`*.domain`，同时写 host 与 domain 两条同 profile 规则）；绑定子域添加即生效 + chip × 即删规则；卡片放列表下方、描述极简 | 同域联动列表 / 只有整域 / 选项页配组 | 整域通配符更简单，开关比文字按钮符合习惯，添加即绑定少一次点击；整域同时写 host 消除遮蔽导致的勾选不跟随 |
 | D31 | 开发、提交、发版 tag 全在 `custom_main`；`master` 只作上游基线（v3.5.2），不在其上提交或打 tag | 发版切 master 打 tag / 双分支并行开发 | 单一工作分支让历史与 tag 对得上；master 保持与上游一致，便于将来按需比对 |
-| D32 | GitHub Actions 构建并发布 GitHub Release，ZeroOmega 不同步 Gitee Release；更新客户端以 GitHub 为主源 | GitHub Actions 直接跨境上传 Gitee / 继续请求不可公开的 Gitee 镜像 | Gitee 拒绝该仓库公开访问，继续同步无法给普通用户提供下载；GitHub 是公开发布真源，tag、仓库 manifest、包内 manifest 三处版本必须一致 |
+| D32 | GitHub Actions 构建并发布 GitHub Release，ZeroOmega 不同步 Gitee Release；更新客户端以 GitHub 为主源 | GitHub Actions 直接跨境上传 Gitee / 继续请求不可公开的 Gitee 镜像 | ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法给普通用户提供下载；GitHub 是公开发布真源，tag、仓库 manifest、包内 manifest 三处版本必须一致 |
 | D33 | 更新检查读 Releases API：GitHub API → GitHub Releases 页面 → Gitee 应急回退；只放行官方域名与 `.zip` 资产；按浏览器选 chromium / firefox 包 | 只读单一静态 version.json / 先查不可公开的 Gitee 镜像 | GitHub 是公开发布真源，避免 Gitee 403 阻塞检查；Gitee 仅在 GitHub 两条通道都不可用时兜底；附件缺失必须报错而非"无新版"；远端 URL 是安全边界，不能让伪造响应把命令指向任意程序 |
 | D34 | 更新检查保留 background 定时（启动 + 每 6h）+ 每版本一次通知 + 设置页「关于」UI；未打包扩展仍用复制命令 + 重载，不静默自更新 | 改用自动下载安装 / 把入口放回 popup | 扩展无法改写自身文件；更新是低频事，popup 空间宝贵 |
 | D35 | popup「作用范围」开关与绑定 chip 的偏好按 **host** 存（`omega.popup.linkGroup:<host>`），不再按主域；路由规则仍只按目标 host 存一份 | 继续按主域存 / 按「发起页 + 目标 host」存 | 按主域会让兄弟子域共享开关与 chip，与「本页」文案矛盾且从一处删除波及另一页；按页对存需要 per-tab 路由（D5，Chrome 做不到） |

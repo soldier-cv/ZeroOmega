@@ -560,10 +560,10 @@
 ### R28. GitHub Actions 构建并发布 GitHub Release + 更新检查改读 Releases API（Gitee 仅应急回退） — 状态：**代码完成，构建与逻辑校验通过，待实机确认**（2026-12-05）
 
 - **背景**：本 fork 已开源（GitHub `soldier-cv/ZeroOmega`），华总另建 Gitee 镜像 `huaxudong/ZeroOmega` 供国内下载。原发布链是内网 Woodpecker（`.woodpecker.yml`）把包丢到 100.64.0.88 的 `/res/zeroomega/`；扩展的更新检查（`update_check.coffee`）读该服务器上的静态 `version.json`。对开源分发而言，GitHub Release 才是权威发布面，内网源既不对公网用户可见、也不是"包从哪来"的真相。
-- **已确认决策（D32 / D33 / D34）**：GitHub Actions 负责构建并创建 GitHub Release；由于 Gitee 拒绝该仓库公开访问，ZeroOmega 不同步 Gitee Release，更新检查以 GitHub API → GitHub Releases 页面为主，Gitee 仅作为不可用时的应急代码路径；保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
+- **已确认决策（D32 / D33 / D34）**：GitHub Actions 负责构建并创建 GitHub Release；由于 ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，ZeroOmega 不同步 Gitee Release，更新检查以 GitHub API → GitHub Releases 页面为主，Gitee 仅作为不可用时的应急代码路径；保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
 - **实现（2026-11-18）**：
   - `.github/workflows/release.yml`：重写。tag `v*` / 手动触发；新增「tag == 仓库 manifest == 包内 manifest」三处版本一致性校验与 CHANGELOG 段落检查（承接 AGENTS.md §2.13 的核对工作，分叉即失败）；构建后用 `zipfile` 复核包内版本；`sha256sum` 生成校验文件；发布说明从 CHANGELOG 对应版本段落提取（无段落回退最近提交）；`softprops/action-gh-release@v2` 只上传两个 zip + 两个 sha256 到 GitHub Release。
-  - `.woodpecker/gitee-sync.yaml`：仅保留显式禁用记录（tag / manual 触发时 echo 提示）：Gitee 已限制该仓库公开访问，不做 Release 附件镜像，避免后续误接回通用同步模板。
+  - `.woodpecker/gitee-sync.yaml`：仅保留显式禁用记录（tag / manual 触发时 echo 提示）：ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，不做 Release 附件镜像，避免后续误接回通用同步模板。
   - `.github/workflows/sync-gitee.yml`（新增）：`custom_main` / `master` 推送时把源码分支强制镜像到 Gitee；tag 发版交给 release.yml，避免双重推送。
   - `omega-target-chromium-extension/src/module/update_check.coffee`：更新检查链路为 GitHub API → GitHub `/releases/latest` 页面 → Gitee 应急回退（页面跟随 302 从落地 URL 取 tag 再拼资产 URL）；GitHub 明确返回"已是最新"时直接采纳，不再查询 Gitee；附件缺失报明确错误而非"无新版"；只放行 `gitee.com` / `github.com` / `objects.githubusercontent.com` / `github-releases.githubusercontent.com` 的 https 下载 URL；按 `navigator.userAgent` 选 `chromium-release.zip` / `firefox-release.zip`，兜底只接受 `.zip`；命令与说明页 URL 都来自当次发布响应（API 不可达时用 GitHub `/releases/latest/download/<asset>` 兜底命令）。原有 alarm（`omega.updateCheck`，启动 >30 分钟 + 每 6h）、每版本一次通知、点击打开「关于」保持不变；新增 `update.source` 状态。
   - `omega-web/src/partials/about.jade`：新增一行显示本次版本源；i18n（`en_US` 源 + `zh_CN`）更新 `options_updateFailed` / `options_updateAuto`，新增 `options_updateSource`。

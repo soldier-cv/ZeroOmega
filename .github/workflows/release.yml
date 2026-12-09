@@ -1,7 +1,7 @@
 name: Build and Release
 
 # 仅 tag v* 或手动触发；普通 push 不发版。
-# 发版产物只发布到 GitHub Release；Gitee 镜像已禁用（仓库不可公开访问）。
+# 发版产物只发布到 GitHub Release；Gitee 镜像已禁用（代理类项目不允许公开）。
 on:
   push:
     tags:

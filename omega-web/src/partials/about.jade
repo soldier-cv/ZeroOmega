@@ -45,6 +45,9 @@ section.settings-group(ng-if='update')
     = ' '
     | {{'options_updateFailed' | tr}}
     | {{' (' + update.error + ')'}}
+    span(ng-if='update.guideUrl')
+      = ' '
+      a(ng-href='{{update.guideUrl}}' target='_blank' rel='noopener') {{update.guideUrl}}
   div(ng-if='update.available')
     ol.update-steps
       li {{'options_updateStepCopy' | tr}}

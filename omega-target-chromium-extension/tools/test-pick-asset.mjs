@@ -1,40 +1,216 @@
 /**
- * pickAsset 行为回归（与 update_check.coffee 保持一致）。
+ * update_check.coffee 真实源码端到端回归测试。
+ * 直接编译并加载 src/module/update_check.coffee（非手抄副本）。
  * 运行：node omega-target-chromium-extension/tools/test-pick-asset.mjs
  */
-const CHROMIUM_ASSET = 'chromium-release.zip';
-const FIREFOX_ASSET = 'firefox-release.zip';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-function pickAsset(assets, preferred) {
-  if (!assets || !assets.length) return null;
-  for (const asset of assets) {
-    if (asset?.name && String(asset.name).toLowerCase() === preferred) return asset;
-  }
-  return null;
-}
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const extDir = path.resolve(__dirname, '..');
+const require = createRequire(path.join(extDir, 'package.json'));
 
-let pass = 0, fail = 0;
-const ok = (name, cond, detail = '') => {
-  if (cond) { pass++; console.log('  PASS  ' + name); }
-  else { fail++; console.log('  FAIL  ' + name + '  ' + detail); }
+require('coffee-script/register');
+
+// 在加载真实模块前准备运行期全局桩
+let manifest = { version: '3.7.6' };
+let ua = 'Mozilla/5.0 Chrome/140.0.0.0';
+let fetchHandler = async () => {
+  throw new Error('unexpected fetch');
+};
+let fetchCalls = [];
+
+globalThis.chrome = {
+  runtime: {
+    getManifest: () => manifest,
+    getURL: (p) => 'chrome-extension://test/' + p,
+  },
+  i18n: {
+    getMessage: (k) => k,
+  },
+  notifications: null,
 };
 
-const both = [
-  { name: 'chromium-release.zip', browser_download_url: 'https://github.com/x/c.zip' },
-  { name: 'firefox-release.zip', browser_download_url: 'https://github.com/x/f.zip' },
-];
-const onlyFx = [{ name: 'firefox-release.zip', browser_download_url: 'https://github.com/x/f.zip' }];
-const onlyCr = [{ name: 'chromium-release.zip', browser_download_url: 'https://github.com/x/c.zip' }];
-const sourceZip = [{ name: 'source-code.zip', browser_download_url: 'https://github.com/x/s.zip' }];
-const empty = [];
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  get: () => ({ userAgent: ua }),
+});
 
-ok('Chromium 双包齐全选 chromium', pickAsset(both, CHROMIUM_ASSET)?.name === CHROMIUM_ASSET);
-ok('Firefox 双包齐全选 firefox', pickAsset(both, FIREFOX_ASSET)?.name === FIREFOX_ASSET);
-ok('Chromium 只剩 Firefox 包时不跨选', pickAsset(onlyFx, CHROMIUM_ASSET) === null);
-ok('Firefox 只剩 Chromium 包时不跨选', pickAsset(onlyCr, FIREFOX_ASSET) === null);
-ok('仅有源码 ZIP 不选', pickAsset(sourceZip, CHROMIUM_ASSET) === null);
-ok('附件为空不选', pickAsset(empty, CHROMIUM_ASSET) === null);
-ok('校验文件不选', pickAsset([{ name: 'SHA256SUMS' }], CHROMIUM_ASSET) === null);
+globalThis.fetch = async (url, init) => {
+  fetchCalls.push({ url, method: init?.method || 'GET' });
+  return fetchHandler(url, init);
+};
+
+const Bluebird = require('omega-target').Promise;
+const UpdateCheck = require(path.join(extDir, 'src/module/update_check.coffee'));
+
+function createState(initial = {}) {
+  const data = { ...initial };
+  return {
+    data,
+    get: (defaults) => {
+      const out = {};
+      for (const [k, v] of Object.entries(defaults)) {
+        out[k] = k in data ? data[k] : v;
+      }
+      return Bluebird.resolve(out);
+    },
+    set: (patch) => {
+      Object.assign(data, patch);
+      return Bluebird.resolve();
+    },
+  };
+}
+
+let pass = 0;
+let fail = 0;
+const ok = (name, cond, detail = '') => {
+  if (cond) {
+    pass++;
+    console.log('  PASS  ' + name);
+  } else {
+    fail++;
+    console.error('  FAIL  ' + name + (detail ? ' :: ' + detail : ''));
+  }
+};
+
+const API_URL = 'https://api.github.com/repos/soldier-cv/ZeroOmega/releases/latest';
+const PAGE_URL = 'https://github.com/soldier-cv/ZeroOmega/releases/latest';
+
+function jsonRes(body, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+function reset(nextUa, nextManifest = { version: '3.7.6' }) {
+  ua = nextUa;
+  manifest = nextManifest;
+  fetchCalls = [];
+}
+
+const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0) Chrome/140.0.0.0 Safari/537.36';
+const FIREFOX_UA = 'Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0';
+const bothAssets = [
+  {
+    name: 'chromium-release.zip',
+    browser_download_url: 'https://github.com/soldier-cv/ZeroOmega/releases/download/v3.8.0/chromium-release.zip',
+  },
+  {
+    name: 'firefox-release.zip',
+    browser_download_url: 'https://github.com/soldier-cv/ZeroOmega/releases/download/v3.8.0/firefox-release.zip',
+  },
+];
+
+// 1. Chromium 双包齐全选 chromium
+reset(CHROME_UA);
+fetchHandler = async () => jsonRes({
+  tag_name: 'v3.8.0',
+  html_url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0',
+  assets: bothAssets,
+});
+let st = await new UpdateCheck(createState()).check();
+ok('Chromium 双包齐全选 chromium', st.available && st.command.includes('chromium-release.zip') && !st.error);
+
+// 2. Firefox（含 manifest gecko 判定）双包齐全选 firefox
+reset(CHROME_UA, { version: '3.7.6', browser_specific_settings: { gecko: { id: 'zo@test' } } });
+st = await new UpdateCheck(createState()).check();
+ok('Firefox manifest gecko 判定选 firefox', st.available && st.command.includes('firefox-release.zip') && !st.error);
+
+// 3. Chromium 只剩 Firefox 包时不跨选，且不得降级到 tryGithubPage 绕过
+reset(CHROME_UA);
+fetchHandler = async (url) => {
+  if (url === API_URL) {
+    return jsonRes({
+      tag_name: 'v3.8.0',
+      html_url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0',
+      assets: [bothAssets[1]],
+    });
+  }
+  return { ok: true, status: 200, url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0' };
+};
+st = await new UpdateCheck(createState()).check();
+ok(
+  'Chromium 缺包报错且不被 tryGithubPage 绕过',
+  !st.available && !st.command && st.error.includes('chromium-release.zip') &&
+    st.guideUrl.endsWith('/tag/v3.8.0') && fetchCalls.length === 1,
+  JSON.stringify({ st, fetchCalls }),
+);
+
+// 4. Firefox 只剩 Chromium 包时不跨选
+reset(FIREFOX_UA);
+fetchHandler = async () => jsonRes({
+  tag_name: 'v3.8.0',
+  html_url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0',
+  assets: [bothAssets[0]],
+});
+st = await new UpdateCheck(createState()).check();
+ok('Firefox 缺包报错且不跨选', !st.available && !st.command && st.error.includes('firefox-release.zip'));
+
+// 5. 仅有源码 ZIP / 校验文件 / 附件为空均拒绝
+for (const [label, assets] of [
+  ['仅有源码 ZIP 不选', [{ name: 'source-code.zip', browser_download_url: 'https://github.com/x/s.zip' }]],
+  ['校验文件不选', [{ name: 'SHA256SUMS', browser_download_url: 'https://github.com/x/SHA256SUMS' }]],
+  ['附件为空不选', []],
+]) {
+  reset(CHROME_UA);
+  fetchHandler = async () => jsonRes({ tag_name: 'v3.8.0', assets });
+  st = await new UpdateCheck(createState()).check();
+  ok(label, !st.available && !st.command && Boolean(st.error));
+}
+
+// 6. 不可信下载地址直接拒绝且不降级到 tryGithubPage
+reset(CHROME_UA);
+fetchHandler = async (url) => {
+  if (url === API_URL) {
+    return jsonRes({
+      tag_name: 'v3.8.0',
+      assets: [{ name: 'chromium-release.zip', browser_download_url: 'https://evil.example/a.zip' }],
+    });
+  }
+  return { ok: true, status: 200, url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0' };
+};
+st = await new UpdateCheck(createState()).check();
+ok('不可信 URL 拒绝且不降级页面', !st.available && st.error.includes('不受信任') && fetchCalls.length === 1);
+
+// 7. GitHub API 403 限流时走页面回退，HEAD 200 通过
+reset(CHROME_UA);
+fetchHandler = async (url, init) => {
+  if (url === API_URL) return jsonRes({}, 403);
+  if (url === PAGE_URL) return { ok: true, status: 200, url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0' };
+  if (init?.method === 'HEAD') return { ok: true, status: 200 };
+  throw new Error('unexpected ' + url);
+};
+st = await new UpdateCheck(createState()).check();
+ok(
+  'API 403 降级页面 + HEAD 200 成功',
+  st.available && st.source === 'GitHub 页面' && st.command.includes('chromium-release.zip'),
+  JSON.stringify(st),
+);
+
+// 8. GitHub API 403 限流走页面回退，HEAD 404 时缺包报错不生成命令
+reset(CHROME_UA);
+fetchHandler = async (url, init) => {
+  if (url === API_URL) return jsonRes({}, 403);
+  if (url === PAGE_URL) return { ok: true, status: 200, url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0' };
+  if (init?.method === 'HEAD') return { ok: false, status: 404 };
+  throw new Error('unexpected ' + url);
+};
+st = await new UpdateCheck(createState()).check();
+ok(
+  'API 403 降级页面 + HEAD 404 报缺包不生成命令',
+  !st.available && !st.command && st.error.includes('chromium-release.zip'),
+  JSON.stringify(st),
+);
+
+// 9. getStatus 遇旧版残留脏缓存（error + 旧 latest/command）强制清空
+reset(CHROME_UA);
+const dirtyState = createState({
+  'update.latest': '3.9.0',
+  'update.command': 'iwr old-bad-command',
+  'update.error': '上次失败',
+});
+st = await new UpdateCheck(dirtyState).getStatus();
+ok('getStatus 失败态强制清空旧命令与 available', !st.available && st.command === '' && st.error === '上次失败');
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

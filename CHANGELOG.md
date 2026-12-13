@@ -9,8 +9,8 @@
 
 ### 修复
 
-- **更新检查只选当前浏览器正式附件**：不再跨 Chromium/Firefox 或任取 ZIP；缺包提示 GitHub 发布页且不生成错误命令。
-- **移除 Gitee 应急回退**：`huaxudong/ZeroOmega` Release API 返回 404；检查失败不再回填兜底命令盖住失败态。
+- **更新检查只选当前浏览器正式附件**：不再跨 Chromium/Firefox 或任取 ZIP；缺包与不受信任地址标为致命校验错误，不再被 `tryGithubPage` 降级绕过，页面回退亦以 `HEAD` 核验附件存在性，并在「关于」页提供可点击的 GitHub 发布页外链。
+- **移除 Gitee 应急回退并同步文案**：`huaxudong/ZeroOmega` Release API 返回 404；移除代码、中英文 i18n 及发版说明中的 Gitee 应急描述，失败态 `getStatus()` 强制清空旧缓存命令与 `available`，发版说明提取补充 `## Unreleased` 回退。
 
 ## 3.7.6
 

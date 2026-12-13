@@ -75,6 +75,12 @@ fetchFinalUrl = (url, timeoutMs, headers) ->
   )
 
 preferredAssetName = ->
+  manifest = null
+  try
+    manifest = chrome?.runtime?.getManifest?()
+  catch e
+    manifest = null
+  return FIREFOX_ASSET if manifest?.browser_specific_settings?.gecko
   ua = ''
   try
     ua = navigator?.userAgent or ''
@@ -138,28 +144,54 @@ buildCommand = (url, expected) ->
 # API 全部不可达时没有具体版本可比，只装最新并报告装到了哪个版本。
 fallbackCommand = -> buildCommand(GITHUB_LATEST_DOWNLOAD + preferredAssetName())
 
-# 三条通道共用的收尾：校验 tag、比版本、挑资产、拼安装命令。
+makeFatalError = (msg, guideUrl) ->
+  err = new Error(msg)
+  err.fatal = true
+  err.guideUrl = guideUrl if guideUrl
+  err
+
+headAssetExists = (url, timeoutMs) ->
+  controller = new AbortController()
+  timer = setTimeout((-> controller.abort()), timeoutMs)
+  opts =
+    method: 'HEAD'
+    cache: 'no-store'
+    signal: controller.signal
+    redirect: 'follow'
+  fetch(url, opts).then((res) ->
+    clearTimeout(timer)
+    return false if res.status == 404 or res.status == 410
+    throw new Error('HTTP ' + res.status) unless res.ok
+    true
+  ).catch((e) ->
+    clearTimeout(timer)
+    throw e
+  )
+
+# 两条通道共用的收尾：校验 tag、比版本、挑资产、拼安装命令。
 finish = (dto, source) ->
   tag = String(dto?.tag_name or '').trim()
-  throw new Error(source + ' 响应里没有 tag_name') unless tag
+  throw makeFatalError(source + ' 响应里没有 tag_name') unless tag
   version = tag.replace(/^[vV]/, '')
   valid = /^\d+\.\d+\.\d+/.test(version)
-  throw new Error(source + ' 的版本号非法: ' + tag) unless valid
+  throw makeFatalError(source + ' 的版本号非法: ' + tag) unless valid
   return null unless isNewer(version, currentVersion())
-  fallbackPage = GITHUB_RELEASES_PAGE
+  guideUrl = dto.html_url or GITHUB_RELEASES_PAGE
   asset = pickAsset(dto.assets)
   unless asset
-    throw new Error('发现新版本 ' + tag + '，但发布里没有 ' + preferredAssetName() +
-      ' 附件，可访问 ' + fallbackPage)
+    msg = '发现新版本 ' + tag + '，但发布里没有 ' + preferredAssetName() +
+      ' 附件，可访问 ' + guideUrl
+    throw makeFatalError(msg, guideUrl)
   unless isTrustedUrl(asset.browser_download_url)
-    throw new Error('下载地址不受信任，已拒绝: ' + asset.browser_download_url)
+    msg = '下载地址不受信任，已拒绝: ' + asset.browser_download_url
+    throw makeFatalError(msg, guideUrl)
   {
     version: version
     tagName: tag
     source: source
     downloadUrl: asset.browser_download_url
     command: buildCommand(asset.browser_download_url, version)
-    guideUrl: dto.html_url or fallbackPage
+    guideUrl: guideUrl
   }
 
 tryGithubApi = (timeoutMs) ->
@@ -169,7 +201,7 @@ tryGithubApi = (timeoutMs) ->
   }).then((data) -> finish(data, 'GitHub API'))
 
 # 不走 api.github.com：跟随 /releases/latest 的 302 从落地 URL 取 tag，
-# 再按命名规则拼出资产 URL。只用 CDN + HTML，完全不碰 API 限流。
+# 确认新版后再 HEAD 核验目标浏览器附件确实存在，避免凭空生成 404 命令。
 tryGithubPage = ->
   fetchFinalUrl(GITHUB_LATEST_PAGE, API_TIMEOUT, {
     Accept: 'text/html,application/xhtml+xml'
@@ -177,16 +209,27 @@ tryGithubPage = ->
     match = finalUrl.match(/\/releases\/tag\/([^\/?#]+)/)
     throw new Error('无法从 ' + finalUrl + ' 解析版本号') unless match
     tag = match[1]
+    version = tag.replace(/^[vV]/, '')
+    unless /^\d+\.\d+\.\d+/.test(version)
+      throw makeFatalError('GitHub 页面 的版本号非法: ' + tag)
+    return null unless isNewer(version, currentVersion())
     assetName = preferredAssetName()
-    finish({
-      tag_name: tag
-      html_url: GITHUB_RELEASES_PAGE + '/tag/' + tag
-      assets: [{
-        name: assetName
-        browser_download_url: GITHUB_BASE + '/releases/download/' + tag +
-          '/' + assetName
-      }]
-    }, 'GitHub 页面')
+    guideUrl = GITHUB_RELEASES_PAGE + '/tag/' + tag
+    assetUrl = GITHUB_BASE + '/releases/download/' + tag + '/' + assetName
+    headAssetExists(assetUrl, API_TIMEOUT).then((exists) ->
+      unless exists
+        msg = '发现新版本 ' + tag + '，但发布里没有 ' + assetName +
+          ' 附件，可访问 ' + guideUrl
+        throw makeFatalError(msg, guideUrl)
+      finish({
+        tag_name: tag
+        html_url: guideUrl
+        assets: [{
+          name: assetName
+          browser_download_url: assetUrl
+        }]
+      }, 'GitHub 页面')
+    )
   )
 
 checkForUpdate = ->
@@ -194,8 +237,11 @@ checkForUpdate = ->
   tryGithubApi(API_TIMEOUT).then((result) ->
     result
   ).catch((githubError) ->
+    # 缺包 / 非法版本 / 不受信任地址属于权威校验失败，绝不降级到页面猜包。
+    throw githubError if githubError?.fatal
     # GitHub API 限流或不可达时，改走 GitHub Releases 页面；它不依赖 API。
     tryGithubPage().catch((pageError) ->
+      throw pageError if pageError?.fatal
       message = 'GitHub API / Releases 页面均不可用: ' +
         githubError.message + '; ' + pageError.message
       throw new Error(message)
@@ -240,14 +286,14 @@ class UpdateCheck
       current = currentVersion()
       latest = raw['update.latest']
       error = raw['update.error'] or ''
-      # 检查失败时不回填兜底命令，避免旧缓存或错误包命令盖住失败态。
+      # 检查失败时强制清空命令与 available，避免旧缓存脏数据盖住失败态。
       command = if error
-        (raw['update.command'] or '')
+        ''
       else
         (raw['update.command'] or fallbackCommand())
       current: current
       latest: latest
-      available: isNewer(latest, current)
+      available: not error and isNewer(latest, current)
       command: command
       checkedAt: raw['update.checkedAt'] or 0
       error: error
@@ -282,7 +328,7 @@ class UpdateCheck
       @_state.set({
         'update.latest': ''
         'update.command': ''
-        'update.guide': ''
+        'update.guide': e.guideUrl or ''
         'update.source': ''
         'update.checkedAt': Date.now()
         'update.error': e.message or String(e)
@@ -304,14 +350,5 @@ class UpdateCheck
       })
       @_state.set({'update.notified': status.latest})
     )
-
-UpdateCheck._test =
-  pickAsset: pickAsset
-  preferredAssetName: preferredAssetName
-  isNewer: isNewer
-  isTrustedUrl: isTrustedUrl
-  CHROMIUM_ASSET: CHROMIUM_ASSET
-  FIREFOX_ASSET: FIREFOX_ASSET
-  finish: finish
 
 module.exports = UpdateCheck

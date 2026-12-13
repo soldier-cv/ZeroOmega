@@ -557,10 +557,10 @@
 
 <a id="r28"></a>
 
-### R28. GitHub Actions 构建并发布 GitHub Release + 更新检查改读 Releases API（Gitee 仅应急回退） — 状态：**代码完成，构建与逻辑校验通过，待实机确认**（2026-12-05）
+### R28. GitHub Actions 构建并发布 GitHub Release + 更新检查改读 Releases API — 状态：**代码完成，构建与回归测试通过，待实机确认**（2026-12-13）
 
-- **背景**：本 fork 已开源（GitHub `soldier-cv/ZeroOmega`），华总另建 Gitee 镜像 `huaxudong/ZeroOmega` 供国内下载。原发布链是内网 Woodpecker（`.woodpecker.yml`）把包丢到 100.64.0.88 的 `/res/zeroomega/`；扩展的更新检查（`update_check.coffee`）读该服务器上的静态 `version.json`。对开源分发而言，GitHub Release 才是权威发布面，内网源既不对公网用户可见、也不是"包从哪来"的真相。
-- **已确认决策（D32 / D33 / D34）**：GitHub Actions 负责构建并创建 GitHub Release；由于 ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，ZeroOmega 不同步 Gitee Release，更新检查以 GitHub API → GitHub Releases 页面为主，Gitee 仅作为不可用时的应急代码路径；保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
+- **背景**（原文写于 2026-11-18，其中「Gitee 镜像供国内下载」已于 2026-12-13 推翻，以本条末尾修订为准）：本 fork 已开源（GitHub `soldier-cv/ZeroOmega`），华总另建 Gitee 镜像 `huaxudong/ZeroOmega` 供国内下载。原发布链是内网 Woodpecker（`.woodpecker.yml`）把包丢到 100.64.0.88 的 `/res/zeroomega/`；扩展的更新检查（`update_check.coffee`）读该服务器上的静态 `version.json`。对开源分发而言，GitHub Release 才是权威发布面，内网源既不对公网用户可见、也不是"包从哪来"的真相。
+- **已确认决策（D32 / D33 / D34）**（「Gitee 仅作为不可用时的应急代码路径」一句已于 2026-12-13 撤销，应急源已移除，见本条末尾修订）：GitHub Actions 负责构建并创建 GitHub Release；由于 ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，ZeroOmega 不同步 Gitee Release，更新检查以 GitHub API → GitHub Releases 页面为主，Gitee 仅作为不可用时的应急代码路径；保留既有定时/通知/「关于」页交互；未打包扩展仍用复制命令 + 重载，不静默自更新。
 - **实现（2026-11-18）**：
   - `.github/workflows/release.yml`：重写。tag `v*` / 手动触发；新增「tag == 仓库 manifest == 包内 manifest」三处版本一致性校验与 CHANGELOG 段落检查（承接 AGENTS.md §2.13 的核对工作，分叉即失败）；构建后用 `zipfile` 复核包内版本；`sha256sum` 生成校验文件；发布说明从 CHANGELOG 对应版本段落提取（无段落回退最近提交）；`softprops/action-gh-release@v2` 只上传两个 zip + 两个 sha256 到 GitHub Release。
   - `.woodpecker/gitee-sync.yaml`：仅保留显式禁用记录（tag / manual 触发时 echo 提示）：ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，不做 Release 附件镜像，避免后续误接回通用同步模板。
@@ -576,11 +576,10 @@
   - 发版前核对又抓到一处版本分叉：Firefox 包由独立的 `overlay/manifest-firefox.json` 生成，初次递增只改了 chromium 的 manifest，导致 Firefox 包仍是 3.7.2。已同步两份 manifest，并把「双 manifest 必须同版本」写进 AGENTS.md §2.13 与流水线的前置校验；重构建后两个包均为 3.7.3。
   - 更新检查 fetch 桩（临时 JS harness，不入库）9 个场景全过：Gitee 发现新版、Gitee 已是最新→GitHub 复核发现更新、复核失败维持无新版、Gitee 挂→GitHub 降级、两 API 挂→Releases 页面兜底拼 URL、不可信下载 URL 被拒、只有源码包时降级取正确资产、Firefox 选 firefox 资产、同版本只通知一次。该桩曾抓到重构时误把 Gitee API 写成 `https://gitee.com/<owner>/<repo>`（丢掉 `/api/v5/repos/`），已修复。
   - **发版（2026-11-18）**：按 AGENTS.md §2.13 核对后递增版本至 3.7.3、补 CHANGELOG 段落，提交打 tag `v3.7.3` 并推送，由 GitHub Actions 创建 GitHub Release，Gitee 附件镜像后续改由 Woodpecker 处理。
+- **2026-12-13 修订**：实测 Gitee `huaxudong/ZeroOmega` releases/latest 返回 404，彻底移除 Gitee 应急回退、更新 i18n 与发布说明模板；`pickAsset` 取消跨浏览器与任意 ZIP 兜底，缺包/不信任地址标为 `fatal` 禁止降级到 `tryGithubPage()` 绕过，页面回退改以 `HEAD` 核验附件存在性，`getStatus()` 在失败态强制清空 `command` 与 `available`。
 - **待实机**：重载扩展后确认（i18n 需重载才生效）。
 
 <a id="r29"></a>
-
-- **2026-12-13**：实测 Gitee `huaxudong/ZeroOmega` releases/latest 返回 404；移除 Gitee 应急回退。`pickAsset` 取消跨浏览器与任意 ZIP 兜底。
 
 ### R29. popup 作用范围 / 绑定 chip 改为按 host 存 — 状态：**构建通过，待实机确认**（2026-11-19）
 

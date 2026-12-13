@@ -122,6 +122,18 @@ jobs:
                   buf.append(line)
           notes = '\n'.join(buf).strip()
           if not notes:
+              ubuf, uactive = [], False
+              for line in lines:
+                  s = line.strip()
+                  if re.match(r'^##\s+(?:\[?Unreleased\]?|\[?未发布\]?)(?:\s|$)', s, re.I):
+                      uactive = True
+                      continue
+                  if uactive:
+                      if s.startswith('## '):
+                          break
+                      ubuf.append(line)
+              notes = '\n'.join(ubuf).strip()
+          if not notes:
               notes = subprocess.check_output(
                   ['git', 'log', '-1', '--pretty=%B'], text=True).strip()
           temp = os.environ['RUNNER_TEMP']
@@ -133,7 +145,7 @@ jobs:
                   '| `chromium-release.zip` | Chromium 系浏览器（Chrome / Edge 等）扩展包 |',
                   '| `firefox-release.zip` | Firefox 扩展包 |', '',
                   '## 🔄 更新方法', '',
-                  '扩展内自动检查更新（GitHub 为主，Gitee 仅应急回退），也可在设置页「关于」点「立即检查」。',
+                  '扩展内自动检查更新（GitHub Releases），也可在设置页「关于」点「立即检查」。',
                   '未打包扩展不能自更新：按提示复制更新命令到 PowerShell 执行，再点「重载扩展」。',
               ]))
           print('notes length: %d' % len(notes))

@@ -5,6 +5,13 @@
 
 > 不主动与上游同步（见 `AGENTS.md` §0）。
 
+## Unreleased
+
+### 修复
+
+- **更新检查只选当前浏览器正式附件**：不再跨 Chromium/Firefox 或任取 ZIP；缺包提示 GitHub 发布页且不生成错误命令。
+- **移除 Gitee 应急回退**：`huaxudong/ZeroOmega` Release API 返回 404；检查失败不再回填兜底命令盖住失败态。
+
 ## 3.7.6
 
 ### 修复

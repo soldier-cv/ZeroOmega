@@ -4,19 +4,12 @@ Promise = OmegaTarget.Promise
 
 REPO_OWNER = 'soldier-cv'
 REPO_NAME = 'ZeroOmega'
-GITEE_OWNER = 'huaxudong'
-GITEE_REPO = 'ZeroOmega'
-GITEE_BASE = 'https://gitee.com/' + GITEE_OWNER + '/' + GITEE_REPO
-GITEE_API_BASE = 'https://gitee.com/api/v5/repos/' + GITEE_OWNER +
-  '/' + GITEE_REPO
 GITHUB_BASE = 'https://github.com/' + REPO_OWNER + '/' + REPO_NAME
-GITEE_LATEST_API = GITEE_API_BASE + '/releases/latest'
 GITHUB_LATEST_API = 'https://api.github.com/repos/' + REPO_OWNER +
   '/' + REPO_NAME + '/releases/latest'
 GITHUB_LATEST_PAGE = GITHUB_BASE + '/releases/latest'
 # 按资产名解析当前最新，不需要 tag、不依赖 API，浏览器自己跟随 302。
 GITHUB_LATEST_DOWNLOAD = GITHUB_BASE + '/releases/latest/download/'
-GITEE_RELEASES_PAGE = GITEE_BASE + '/releases'
 GITHUB_RELEASES_PAGE = GITHUB_BASE + '/releases'
 
 CHROMIUM_ASSET = 'chromium-release.zip'
@@ -28,7 +21,7 @@ NOTIFICATION_ID = 'omega.updateAvailable'
 API_TIMEOUT = 6000
 # 下载地址完全来自远端 JSON，必须校验主机，否则被劫持的响应能让命令下载任意包。
 ALLOWED_DOWNLOAD_HOSTS = [
-  'gitee.com', 'github.com', 'objects.githubusercontent.com',
+  'github.com', 'objects.githubusercontent.com',
   'github-releases.githubusercontent.com'
 ]
 
@@ -92,16 +85,9 @@ preferredAssetName = ->
 pickAsset = (assets) ->
   return null unless assets?.length
   preferred = preferredAssetName()
-  fallback = if preferred == CHROMIUM_ASSET
-    FIREFOX_ASSET
-  else
-    CHROMIUM_ASSET
-  for name in [preferred, fallback]
-    for asset in assets
-      return asset if asset?.name and String(asset.name).toLowerCase() == name
-  # 兜底只接受 .zip：源码包 / sha256 不能被当成扩展包。
   for asset in assets
-    return asset if asset?.name and /\.zip$/i.test(asset.name)
+    name = asset?.name and String(asset.name).toLowerCase()
+    return asset if name == preferred
   null
 
 isTrustedUrl = (raw) ->
@@ -160,10 +146,7 @@ finish = (dto, source) ->
   valid = /^\d+\.\d+\.\d+/.test(version)
   throw new Error(source + ' 的版本号非法: ' + tag) unless valid
   return null unless isNewer(version, currentVersion())
-  fallbackPage = if source.indexOf('Gitee') == 0
-    GITEE_RELEASES_PAGE
-  else
-    GITHUB_RELEASES_PAGE
+  fallbackPage = GITHUB_RELEASES_PAGE
   asset = pickAsset(dto.assets)
   unless asset
     throw new Error('发现新版本 ' + tag + '，但发布里没有 ' + preferredAssetName() +
@@ -178,12 +161,6 @@ finish = (dto, source) ->
     command: buildCommand(asset.browser_download_url, version)
     guideUrl: dto.html_url or fallbackPage
   }
-
-tryGiteeApi = (timeoutMs) ->
-  headers = {Accept: 'application/json'}
-  fetchJson(GITEE_LATEST_API, timeoutMs or API_TIMEOUT, headers).then((data) ->
-    finish(data, 'Gitee API')
-  )
 
 tryGithubApi = (timeoutMs) ->
   fetchJson(GITHUB_LATEST_API, timeoutMs or API_TIMEOUT, {
@@ -213,28 +190,20 @@ tryGithubPage = ->
   )
 
 checkForUpdate = ->
-  # GitHub 是公开的发布真源，必须先查它。ZeroOmega 是代理类项目、不允许公开，
-  # Gitee 镜像可能返回 403/404，不能让这个不可公开的镜像阻塞正常更新检查。
+  # GitHub 是公开发布真源。Gitee 项目已不可用（API 404），不再作为应急源。
   tryGithubApi(API_TIMEOUT).then((result) ->
-    # GitHub 明确返回"当前已是最新"时直接采纳，不再拿 Gitee 的旧镜像结论
-    # 覆盖权威结果。
     result
   ).catch((githubError) ->
     # GitHub API 限流或不可达时，改走 GitHub Releases 页面；它不依赖 API。
     tryGithubPage().catch((pageError) ->
-      # 两条 GitHub 通道都不可用时，最后才尝试 Gitee。这里是应急回退，不能
-      # 反过来成为默认路径，也不能让 Gitee 的 403 覆盖 GitHub 结果。
-      tryGiteeApi(API_TIMEOUT).catch((giteeError) ->
-        message = 'GitHub API / Releases 页面 / Gitee 均不可用: ' +
-          githubError.message + '; ' + pageError.message + '; ' +
-          giteeError.message
-        throw new Error(message)
-      )
+      message = 'GitHub API / Releases 页面均不可用: ' +
+        githubError.message + '; ' + pageError.message
+      throw new Error(message)
     )
   )
 
 ###*
-# 检查发布源（GitHub API → GitHub Releases 页面 → Gitee 应急回退），在浏览器启动和每
+# 检查发布源（GitHub API → GitHub Releases 页面），在浏览器启动和每
 # CHECK_MINUTES 通知一次。未打包扩展不能替换自身文件，安装仍是复制命令 + 重载。
 ###
 class UpdateCheck
@@ -270,12 +239,18 @@ class UpdateCheck
     }).then((raw) ->
       current = currentVersion()
       latest = raw['update.latest']
+      error = raw['update.error'] or ''
+      # 检查失败时不回填兜底命令，避免旧缓存或错误包命令盖住失败态。
+      command = if error
+        (raw['update.command'] or '')
+      else
+        (raw['update.command'] or fallbackCommand())
       current: current
       latest: latest
       available: isNewer(latest, current)
-      command: raw['update.command'] or fallbackCommand()
+      command: command
       checkedAt: raw['update.checkedAt'] or 0
-      error: raw['update.error'] or ''
+      error: error
       source: raw['update.source'] or ''
       guideUrl: raw['update.guide'] or GITHUB_RELEASES_PAGE
     )
@@ -329,5 +304,14 @@ class UpdateCheck
       })
       @_state.set({'update.notified': status.latest})
     )
+
+UpdateCheck._test =
+  pickAsset: pickAsset
+  preferredAssetName: preferredAssetName
+  isNewer: isNewer
+  isTrustedUrl: isTrustedUrl
+  CHROMIUM_ASSET: CHROMIUM_ASSET
+  FIREFOX_ASSET: FIREFOX_ASSET
+  finish: finish
 
 module.exports = UpdateCheck

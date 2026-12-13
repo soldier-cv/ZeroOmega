@@ -580,6 +580,8 @@
 
 <a id="r29"></a>
 
+- **2026-12-13**：实测 Gitee `huaxudong/ZeroOmega` releases/latest 返回 404；移除 Gitee 应急回退。`pickAsset` 取消跨浏览器与任意 ZIP 兜底。
+
 ### R29. popup 作用范围 / 绑定 chip 改为按 host 存 — 状态：**构建通过，待实机确认**（2026-11-19）
 
 - **背景**：华总同时打开 `postest.findfine.com`（FIDDLER）与 `ffpos.findfine.com`（VPN），两者作用范围都是「本页」，但两个 popup 都显示同一条绑定 chip `ffpos-api.findfine.com → VPN`，从任一处删除会波及另一页。根因是 `linkKey()` 用 `info.domain`，把开关与 chip 列表按主域 `findfine.com` 存进 `omega.popup.linkGroup`，而文案写的是「仅 <host> 本站」。**路由规则本身没问题**（各自 host 规则独立），串掉的是这组 UI 偏好。

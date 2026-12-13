@@ -81,7 +81,7 @@ R24. WebDAV 首次连接只读不上传（默认配置不再覆盖服务器备�
 R25. popup 去掉「全局 / 本页」切换：一址一「当前」规则 + 选项里的「默认」 — 状态：构建与浏览器校验通过，待实机确认（2026-11-17）→ 详见 docs/requirements-log.md#r25
 R26. 页面规则自动清理与默认情景模式相同的冗余项 — 状态：构建与单测通过，待实机确认（2026-11-17）→ 详见 docs/requirements-log.md#r26
 R27. popup「作用范围」开关（本页 / 整域通配符）+ 绑定子域添加即绑定 + 样式重做 — 状态：构建与浏览器校验通过，待实机确认（2026-11-17）→ 详见 docs/requirements-log.md#r27
-R28. GitHub Actions 发版 + Woodpecker Gitee Release 镜像（GitHub 构建、Woodpecker 国内上传）+ 更新检查改读 Releases API（Gitee 优先、GitHub 降级） — 状态：已实现，待实机确认（2026-12-05）→ 详见 docs/requirements-log.md#r28
+R28. GitHub Actions 发版；更新检查读 GitHub Releases（API → 页面）；Gitee Release 同步已停用且应急源已移除 — 状态：已实现，待实机确认（2026-12-13）→ 详见 docs/requirements-log.md#r28
 R29. popup 作用范围 / 绑定 chip 改为按 host 存 — 状态：构建通过，待实机确认（2026-11-19）→ 详见 docs/requirements-log.md#r29
 R30. 设置页「关于」的「重载扩展」不再关闭设置窗口 — 状态：构建通过，待实机确认（2026-11-19）→ 详见 docs/requirements-log.md#r30
 R31. 点情景模式时绑定 chip 未跟随更新（页面切了、API host 仍是旧 profile） — 状态：构建与逻辑校验通过，待实机确认（2026-11-25）→ 详见 docs/requirements-log.md#r31
@@ -144,7 +144,7 @@ cd omega-target && npm test
   点任意行（含已勾选）写规则并 `refreshAlways` 强制刷新。列表下方有「作用范围」开关（关 = 当前 host，开 = 主域 key → `*.domain`；整域时同时写 host 与 domain 两条同 profile 规则以消除遮蔽），按主域持久化到 `localStorage`；输入框绑定同域子域「添加即生效」并生成 chip（× 即删规则）。系统代理 / 外部 PAC 时只显示说明。
   「请求信息」表单仍走 Angular `popup.html`。`.om-nav` 与 `js-*` id 是键盘导航根，行结构保持 `.om-nav-item > a`。
 - **其它刷新**：popup 点情景行以外，只在活动页实际代理结果变化时刷新；任一侧未知，或 URL 与活动 tab 不一致，则保守刷新。
-- **更新检查**：background 读 GitHub / Gitee 的 Releases API（GitHub API → GitHub Releases 页面 → Gitee 应急回退）；启动时距上次超过 30 分钟，以及每 6 小时各查一次。GitHub 是公开发布真源，明确返回"已是最新"时直接采纳，不再查询不可公开的 Gitee 镜像；只有两条 GitHub 通道都不可用时才尝试 Gitee。附件缺失报明确错误、不当成"无新版"。每个版本只通知一次，点击打开设置页「关于」（显示来源 / 复制命令 / 重载扩展 / 立即检查）。未打包扩展不能改写自身文件，不做静默自更新。popup 无更新入口。
+- **更新检查**：background 读 GitHub Releases（API → Releases 页面）；启动时距上次超过 30 分钟，以及每 6 小时各查一次。Gitee 应急源已移除（仓库 API 404）。只选当前浏览器对应的 `chromium-release.zip` / `firefox-release.zip`，缺包报明确错误并给发布页，不跨浏览器、不任取 ZIP。每个版本只通知一次，点击打开设置页「关于」。未打包扩展不能改写自身文件，不做静默自更新。popup 无更新入口。
 - **发版与分发**：GitHub Actions（`.github/workflows/release.yml`）在 `v*` tag 上构建，校验「tag == 仓库 manifest == 包内 manifest」与 CHANGELOG 段落，产出 `chromium-release.zip` / `firefox-release.zip` + sha256，发布到 GitHub Release。由于 ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法作为公开下载面，`.woodpecker/gitee-sync.yaml` 只保留显式禁用记录，不同步 Gitee Release；更新与下载统一走 GitHub。另有 `sync-gitee.yml` 在 `custom_main` / `master` 推送时同步轻量源码分支。
 - **请求监控**（默认关闭）：`webRequest` 统计每标签失败请求，popup 顶部「N 资源未加载」；详情模式可按 host 加条件或临时条件。
 
@@ -177,7 +177,7 @@ cd omega-target && npm test
 | D30 | popup 作用范围做成 iOS 风格开关：关 = 当前 host，开 = 主域 key（`*.domain`，同时写 host 与 domain 两条同 profile 规则）；绑定子域添加即生效 + chip × 即删规则；卡片放列表下方、描述极简 | 同域联动列表 / 只有整域 / 选项页配组 | 整域通配符更简单，开关比文字按钮符合习惯，添加即绑定少一次点击；整域同时写 host 消除遮蔽导致的勾选不跟随 |
 | D31 | 开发、提交、发版 tag 全在 `custom_main`；`master` 只作上游基线（v3.5.2），不在其上提交或打 tag | 发版切 master 打 tag / 双分支并行开发 | 单一工作分支让历史与 tag 对得上；master 保持与上游一致，便于将来按需比对 |
 | D32 | GitHub Actions 构建并发布 GitHub Release，ZeroOmega 不同步 Gitee Release；更新客户端以 GitHub 为主源 | GitHub Actions 直接跨境上传 Gitee / 继续请求不可公开的 Gitee 镜像 | ZeroOmega 是代理类项目、不允许公开，Gitee 镜像无法给普通用户提供下载；GitHub 是公开发布真源，tag、仓库 manifest、包内 manifest 三处版本必须一致 |
-| D33 | 更新检查读 Releases API：GitHub API → GitHub Releases 页面 → Gitee 应急回退；只放行官方域名与 `.zip` 资产；按浏览器选 chromium / firefox 包 | 只读单一静态 version.json / 先查不可公开的 Gitee 镜像 | GitHub 是公开发布真源，避免 Gitee 403 阻塞检查；Gitee 仅在 GitHub 两条通道都不可用时兜底；附件缺失必须报错而非"无新版"；远端 URL 是安全边界，不能让伪造响应把命令指向任意程序 |
+| D33 | 更新检查读 Releases API：GitHub API → GitHub Releases 页面；只放行 GitHub 官方域名；只选当前浏览器的 chromium / firefox 正式附件 | 跨浏览器兜底任意 ZIP / 继续请求已 404 的 Gitee 应急源 | GitHub 是公开发布真源；Gitee 项目不可用；缺包必须报错并给发布页，不能装错浏览器的包 |
 | D34 | 更新检查保留 background 定时（启动 + 每 6h）+ 每版本一次通知 + 设置页「关于」UI；未打包扩展仍用复制命令 + 重载，不静默自更新 | 改用自动下载安装 / 把入口放回 popup | 扩展无法改写自身文件；更新是低频事，popup 空间宝贵 |
 | D35 | popup「作用范围」开关与绑定 chip 的偏好按 **host** 存（`omega.popup.linkGroup:<host>`），不再按主域；路由规则仍只按目标 host 存一份 | 继续按主域存 / 按「发起页 + 目标 host」存 | 按主域会让兄弟子域共享开关与 chip，与「本页」文案矛盾且从一处删除波及另一页；按页对存需要 per-tab 路由（D5，Chrome 做不到） |
 | D36 | 「重载扩展」走后台：重载前记下设置页 tab/window，新后台启动后恢复该标签（还在则刷新、已关则用原窗口重建，窗口失效则回退新窗口） | 页面直接 `chrome.runtime.reload()` / 让用户去 `chrome://extensions` 手动重载 | 直接重载会卸载扩展所有页面、设置窗口消失；经后台记录可在重载后把设置页带回来 |

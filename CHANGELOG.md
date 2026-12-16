@@ -7,6 +7,13 @@
 
 ## Unreleased
 
+### 修复
+
+- **已是最新时保留当前版本号**：检查结论为无新版本时写入 `update.latest = 当前版本`，关于页能显示「已是最新」，也不会因为 `latest` 为空而每次打开都再打一遍 GitHub。
+- **页面回退的附件 HEAD 不再因 403/网络抖动整条失败**：只有 404/410 视为缺包；其余情况交给下载命令里的 `releases/latest/download` 兜底。受信下载主机补上 `release-assets.githubusercontent.com` / `githubusercontent.com`。
+
+## 3.7.7
+
 ## 3.7.7
 
 ### 修复

@@ -12,6 +12,11 @@
 - [x] 对照 R28、AGENTS、中英文 `.po`、发版 workflow 与代码：Gitee API 对 `huaxudong/ZeroOmega` 返回 404 Not Found Project，已彻底移除代码、i18n 与 Release 说明模板里的 Gitee 应急回退描述，并补充 `release.yml` 对 `## Unreleased` 说明的回退提取。
 - [x] GitHub API 限流/不可达时仍走发布页 + HEAD 核验；两条均不可用时显示检查失败。
 
+## 已是最新态与 HEAD 容错
+
+- [x] 无新版本时 `update.latest` 写入当前版本；页面回退 HEAD 仅将 404/410 视为缺包。
+- [x] 回归：`tools/test-pick-asset.mjs` 增加 HEAD 403 仍给命令、已是最新写入当前版本。
+
 ### 本轮验收记录
 
 | 项 | 结果 |

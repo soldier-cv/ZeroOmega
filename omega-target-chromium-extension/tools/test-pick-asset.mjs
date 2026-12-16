@@ -212,5 +212,35 @@ const dirtyState = createState({
 st = await new UpdateCheck(dirtyState).getStatus();
 ok('getStatus 失败态强制清空旧命令与 available', !st.available && st.command === '' && st.error === '上次失败');
 
+
+// 10. GitHub API 403 降级页面，HEAD 403/网络抖动不应整条失败
+reset(CHROME_UA);
+fetchHandler = async (url, init) => {
+  if (url === API_URL) return jsonRes({}, 403);
+  if (url === PAGE_URL) return { ok: true, status: 200, url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0' };
+  if (init?.method === 'HEAD') return { ok: false, status: 403 };
+  throw new Error('unexpected ' + url);
+};
+st = await new UpdateCheck(createState()).check();
+ok(
+  'API 403 降级页面 + HEAD 403 仍给出命令',
+  st.available && st.source === 'GitHub 页面' && st.command.includes('chromium-release.zip') && !st.error,
+  JSON.stringify(st),
+);
+
+// 11. 已是最新时 latest 写成当前版本，关于页可显示「已是最新」且不再空 latest
+reset(CHROME_UA, { version: '3.8.0' });
+fetchHandler = async () => jsonRes({
+  tag_name: 'v3.8.0',
+  html_url: 'https://github.com/soldier-cv/ZeroOmega/releases/tag/v3.8.0',
+  assets: bothAssets,
+});
+st = await new UpdateCheck(createState()).check();
+ok(
+  '已是最新时 latest=当前版本且 available=false',
+  !st.available && st.latest === '3.8.0' && !st.error,
+  JSON.stringify(st),
+);
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

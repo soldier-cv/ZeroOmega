@@ -21,8 +21,10 @@ NOTIFICATION_ID = 'omega.updateAvailable'
 API_TIMEOUT = 6000
 # 下载地址完全来自远端 JSON，必须校验主机，否则被劫持的响应能让命令下载任意包。
 ALLOWED_DOWNLOAD_HOSTS = [
-  'github.com', 'objects.githubusercontent.com',
-  'github-releases.githubusercontent.com'
+  'github.com', 'githubusercontent.com',
+  'objects.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+  'release-assets.githubusercontent.com'
 ]
 
 versionParts = (version) ->
@@ -151,6 +153,8 @@ makeFatalError = (msg, guideUrl) ->
   err
 
 headAssetExists = (url, timeoutMs) ->
+  # 与 handscroll 一致：404/410 才算缺包；403/405/网络抖动算「验不了」，
+  # 不阻断页面回退选包，交给下载命令里的 latest 兜底。
   controller = new AbortController()
   timer = setTimeout((-> controller.abort()), timeoutMs)
   opts =
@@ -161,11 +165,10 @@ headAssetExists = (url, timeoutMs) ->
   fetch(url, opts).then((res) ->
     clearTimeout(timer)
     return false if res.status == 404 or res.status == 410
-    throw new Error('HTTP ' + res.status) unless res.ok
     true
   ).catch((e) ->
     clearTimeout(timer)
-    throw e
+    true
   )
 
 # 两条通道共用的收尾：校验 tag、比版本、挑资产、拼安装命令。
@@ -313,8 +316,10 @@ class UpdateCheck
           'update.error': ''
         })
       else
+        # 已是最新：写入当前版本，关于页才能显示「已是最新」，
+        # 也不会因为 latest 为空而每次打开关于页都再打一遍 GitHub。
         @_state.set({
-          'update.latest': ''
+          'update.latest': currentVersion()
           'update.command': fallbackCommand()
           'update.guide': GITHUB_RELEASES_PAGE
           'update.source': ''
